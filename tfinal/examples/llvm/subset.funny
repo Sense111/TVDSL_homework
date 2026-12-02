@@ -1,0 +1,25 @@
+// подмножество для LLVM: int, bool, арифметика, присваивания, if/while, вызовы с одним результатом
+calc(a: int, b: int) returns r: int { r = -(a + b * 3) - 10 / 3; }
+quot(a: int, b: int) returns q: int { q = a / b; }
+wrap(x: int) returns r: int { r = x + 1; }
+gcd(x: int, y: int) requires x > 0 and y > 0 returns r: int uses a: int, b: int {
+    a = x;
+    b = y;
+    while (a != b) { if (a > b) a = a - b; else b = b - a; }
+    r = a;
+}
+collatz(n: int) returns steps: int uses x: int {
+    x = n;
+    steps = 0;
+    while (x > 1) {
+        if (x / 2 * 2 == x) x = x / 2; else x = 3 * x + 1;
+        steps = steps + 1;
+    }
+}
+fib(n: int) returns r: int { if (n < 2) r = n; else r = fib(n - 1) + fib(n - 2); }
+both(p: bool, q: bool) returns r: bool { r = p and not q or q and not p; }
+// имена, занятые в C и LLVM
+main(x: int) returns r: int { r = printf(x) + define(x); }
+printf(x: int) returns r: int r = x * 2;
+define(x: int) returns i32: int i32 = x;
+checked(x: int) returns r: int { assert x > 0; r = x; }

@@ -1,0 +1,19 @@
+// if/else и while, ленивые and/or/->
+max3(a: int, b: int, c: int) returns m: int {
+    m = a;
+    if (b > m) m = b;
+    if (c > m) m = c;
+}
+collatz(n: int) returns steps: int uses x: int {
+    x = n;
+    steps = 0;
+    while (x > 1) {
+        if (x / 2 * 2 == x) x = x / 2; else x = 3 * x + 1;
+        steps = steps + 1;
+    }
+}
+lazy(a: int[], i: int) returns r: int {
+    // a[i] читается, только если индекс в границах
+    if (i >= 0 and i < length(a) and a[i] > 0) r = 1; else r = 0;
+    if ((i < 0 or i >= length(a)) -> r == 0) r = r + 10;
+}

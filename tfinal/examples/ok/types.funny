@@ -1,0 +1,37 @@
+// расширение типов: bool как тип параметров, локальных и возвратов; array<int> - то же, что int[]
+isEven(n: int) returns r: bool { r = n / 2 * 2 == n; }
+
+logic(x: bool, y: bool) returns both: bool, either: bool, differ: bool {
+    both = x and y;
+    either = x or y;
+    differ = x != y;
+}
+
+negate(x: bool) returns r: bool { r = x; r = not r; }
+
+// ленивость сохраняется и в булевом выражении: a[i] читается только при i в границах
+positiveAt(a: array<int>, i: int) returns r: bool {
+    r = i >= 0 and i < length(a) and a[i] > 0;
+}
+
+evens(a: array<int>) returns b: array<int>, any: bool, count: int
+    uses i: int, e: bool
+{
+    b = a;
+    any = false;
+    count = 0;
+    i = 0;
+    while (i < length(a)) {
+        e = isEven(a[i]);
+        if (e) { count = count + 1; b[i] = 0; }
+        any = any or e;
+        i = i + 1;
+    }
+}
+
+parity(n: int) returns r: int uses flag, e: bool, o: bool, d: bool {
+    flag = isEven(n);
+    e, o, d = logic(flag, negate(flag));
+    if (flag == true -> not o) r = 1; else r = 2;
+    if (d and not e) r = r + 10;
+}

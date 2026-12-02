@@ -113,6 +113,28 @@
 
 (declare gen-expr! gen-cond!)
 
+(defn- boolean-operator?
+  "Сравнение, логическая операция или квантор: значение получается переходами."
+  [expr]
+  (or (= :range-quantifier (:node expr))
+      (and (contains? #{:unary :binary} (:node expr))
+           (not (contains? arith (:operator expr)))
+           (not (and (= :unary (:node expr)) (= :MINUS (:operator expr)))))))
+
+(defn- materialize!
+  "Вычисляет булево выражение в переменную `d` (0 или 1), сохраняя ленивость and/or/->.
+  `d` пишется только после вычисления всего условия, поэтому может входить в него само."
+  [g expr d]
+  (let [lt (new-label! g) lf (new-label! g) lend (new-label! g)]
+    (gen-cond! g expr lt lf)
+    (emit! g [:label lt])
+    (emit! g [:mov d 1])
+    (emit! g [:jmp lend])
+    (emit! g [:label lf])
+    (emit! g [:mov d 0])
+    (emit! g [:label lend])
+    d))
+
 (defn- literal-value [node]
   (cond (= :int (:node node)) (long (:value node))
         (and (= :unary (:node node)) (= :MINUS (:operator node))) (when-let [v (literal-value (:operand node))] (- v))))
@@ -124,8 +146,12 @@
   ([g expr dst]
    (let [target (fn [type] (or dst (new-temp! g type)))
          atom-result (fn [operand] (if dst (do (emit! g [:mov dst operand]) dst) operand))]
-     (if-let [c (literal-value expr)]
-       (atom-result (wrap32 c))
+     (cond
+       (literal-value expr) (atom-result (wrap32 (literal-value expr)))
+       ;; булевы значения в IR - числа 0 и 1
+       (= :bool (:node expr)) (atom-result (if (:value expr) 1 0))
+       (boolean-operator? expr) (materialize! g expr (target :bool))
+       :else
        (case (:node expr)
          :name (atom-result (:name expr))
          :unary (let [a (gen-expr! g (:operand expr))
@@ -149,11 +175,59 @@
                    (emit! g [:call [d] (:name expr) args]))
                  d))))))
 
+(defn- gen-quantifier!
+  "Цикл по диапазону квантора, подготовленного t1.asserts (только для --runtime-asserts).
+  Границы делаются включительными без переполнения: строгая граница на краю int значит, что
+  диапазон пуст; выход из цикла проверяется до увеличения счётчика."
+  [g {:keys [quantifier variable lower upper body]} lt lf]
+  (let [forall? (= :forall quantifier)
+        i (:name variable)
+        empty-range (if forall? lt lf)
+        step! (fn [dst op a b] (emit! g [:bin op dst a b]))
+        label! (fn [l] (emit! g [:label l]))
+        guard! (fn [c a b]
+                 ;; продолжаем, только если `a c b` ложно; иначе диапазон пуст
+                 (let [continue (new-label! g)]
+                   (emit! g [:cjmp c a b empty-range continue])
+                   (label! continue)))
+        inclusive (fn [{:keys [strict? expr]} limit op]
+                    (let [v (gen-expr! g expr)]
+                      (if-not strict?
+                        v
+                        (let [d (new-temp! g :int)]
+                          (guard! :eq v limit)
+                          (step! d op v 1)
+                          d))))
+        lo (inclusive lower Integer/MAX_VALUE :add)
+        hi (inclusive upper Integer/MIN_VALUE :sub)
+        last-value (new-temp! g :int)
+        loop-label (new-label! g)
+        next-label (new-label! g)
+        advance (new-label! g)]
+    (swap! (:types g) assoc i :int)
+    (emit! g [:mov last-value hi])
+    (guard! :gt lo last-value)
+    (emit! g [:mov i lo])
+    (emit! g [:jmp loop-label])
+    (label! loop-label)
+    ;; forall прерывается первым ложным значением тела, exists - первым истинным
+    (if forall?
+      (gen-cond! g body next-label lf)
+      (gen-cond! g body lt next-label))
+    (label! next-label)
+    (emit! g [:cjmp :eq i last-value empty-range advance])
+    (label! advance)
+    (step! i :add i 1)
+    (emit! g [:jmp loop-label])))
+
 (defn gen-cond!
   "Генерирует переходы по условию: на `lt`, если истинно, иначе на `lf`."
   [g expr lt lf]
   (case (:node expr)
     :bool (emit! g [:jmp (if (:value expr) lt lf)])
+    :range-quantifier (gen-quantifier! g expr lt lf)
+    ;; булева переменная или вызов функции, возвращающей bool
+    (:name :call) (emit! g [:cjmp :ne (gen-expr! g expr) 0 lt lf])
     :unary (gen-cond! g (:operand expr) lf lt)
     :binary
     (let [op (:operator expr)]
@@ -200,7 +274,7 @@
       (let [lok (new-label! g) lfail (new-label! g)]
         (gen-cond! g (:predicate stmt) lok lfail)
         (emit! g [:label lfail])
-        (emit! g [:trap (:node stmt)])
+        (emit! g [:trap (:node stmt) (get-in stmt [:position :line])])
         (emit! g [:label lok])))))
 
 (defn gen-function

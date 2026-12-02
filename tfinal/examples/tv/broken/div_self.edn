@@ -1,0 +1,3 @@
+;; x/x -> 1 неверно: при x = 0 пропадает ArithmeticException
+{:before [[:bin :div "r" "x" "x"]]
+ :after  [[:mov "r" 1]]}

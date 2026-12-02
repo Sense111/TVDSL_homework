@@ -1,0 +1,4 @@
+/target/
+/out/
+/.lein-failures
+/.nrepl-port

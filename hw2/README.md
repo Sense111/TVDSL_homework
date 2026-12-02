@@ -15,7 +15,12 @@ CLI печатает карту `{:ast ... :errors [...]}`. При синтак�
 
 ## AST
 
-Узел AST — Clojure-карта с тегом `:node`. Используются узлы `:module`, `:function`, `:block`, `:assign`, `:array-update`, `:tuple-assign`, `:if`, `:while`, `:assert`, `:assume` и узлы выражений. Позиции исходника нумеруются с единицы.
+Узел AST — Clojure-карта с тегом `:node`. Используются узлы `:module`, `:function`, `:block`, `:assign`, `:array-update`, `:tuple-assign`, `:if`, `:while`, `:assert`, `:assume`, `:formula` и узлы выражений. Позиции исходника нумеруются с единицы.
+
+Типы в AST: `:int`, `:int-array` (`int[]` и `array<int>`), `:bool`.
+
+- `{:node :formula :name "p" :params [...] :body <выражение>}` — объявление формулы; такие узлы лежат в `:formulas` модуля (ключ есть, только если формулы объявлены).
+- `{:node :quantifier :quantifier :forall|:exists :variable {:name :type :position} :body <выражение>}` — квантор.
 
 `:array-update` — `a[i] = v;` означает функциональное `a = set(a, i, v)`: создаётся новый массив, присваиваемый `a`. Для `a[i][j] = v;` композиция такая: `a = set(a, i, set(a[i], j, v))`; индексы лежат в `:indices` по порядку. Подробности в [grammar.md](grammar.md).
 

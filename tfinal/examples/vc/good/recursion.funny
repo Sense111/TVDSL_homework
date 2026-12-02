@@ -1,0 +1,10 @@
+// рекурсия проверяется по собственному контракту (частичная корректность)
+sumTo(n: int) requires n >= 0 returns s: int ensures 2 * s == n * (n + 1) uses t: int {
+    if (n == 0) s = 0;
+    else { t = sumTo(n - 1); s = t + n; }
+}
+safeDiv(x: int, y: int) returns r: int ensures y != 0 {
+    assume y != 0;
+    r = x / y;
+    assert r == x / y;
+}

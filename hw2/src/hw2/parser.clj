@@ -55,6 +55,23 @@
 (defn- node [tag position fields]
   (merge {:node tag :position (select-keys position [:line :column])} fields))
 
+(defn- parse-type!
+  "int | int[] | array<int> | bool. `array` и `bool` - не ключевые слова: они значимы только здесь."
+  [ctx]
+  (let [{:keys [type text]} (current-token ctx)]
+    (cond
+      (and (= :IDENT type) (= "bool" text)) (do (advance! ctx) :bool)
+      (and (= :IDENT type) (= "array" text))
+      (do (advance! ctx)
+          (expect! ctx :LT "'<'")
+          (expect! ctx :INT_TYPE "type 'int'")
+          (expect! ctx :GT "'>'")
+          :int-array)
+      :else (do (expect! ctx :INT_TYPE "type 'int'")
+                (if (match! ctx :LBRACKET)
+                  (do (expect! ctx :RBRACKET "']'") :int-array)
+                  :int)))))
+
 (defn- parse-tokens-expression [ctx]
   (letfn [(parse-arguments []
             (expect! ctx :LPAREN "'('")
@@ -70,6 +87,20 @@
                 (expect! ctx :RBRACKET "']'")
                 (recur (node :index bracket {:target base :index index})))
               base))
+          (parse-quantifier []
+            (let [token (advance! ctx)]
+              (expect! ctx :LPAREN "'('")
+              (let [name-token (expect! ctx :IDENT "quantified variable")
+                    _ (expect! ctx :COLON "':'")
+                    type (parse-type! ctx)
+                    _ (expect! ctx :BAR "'|'")
+                    body (parse-implication)]
+                (expect! ctx :RPAREN "')'")
+                (node :quantifier token
+                      {:quantifier (if (= :FORALL (:type token)) :forall :exists)
+                       :variable {:name (:text name-token) :type type
+                                  :position (select-keys name-token [:line :column])}
+                       :body body}))))
           (parse-primary []
             (let [{:keys [type text] :as token} (current-token ctx)]
               (case type
@@ -77,6 +108,7 @@
                          (node :int token {:value (bigint text)}))
                 :TRUE (do (advance! ctx) (node :bool token {:value true}))
                 :FALSE (do (advance! ctx) (node :bool token {:value false}))
+                (:FORALL :EXISTS) (parse-quantifier)
                 :LPAREN (do
                           (advance! ctx)
                           (let [expression (parse-implication)]
@@ -170,9 +202,12 @@
          (select-keys (ex-data error) [:line :column :expected :found :found-type])))
 
 (defn- record-error! [ctx error]
-  (swap! (:errors ctx) conj (error-map error)))
+  ;; на месте токена :ERROR уже есть лексическая ошибка, вторая о том же не нужна
+  (when-not (= :ERROR (:found-type (ex-data error)))
+    (swap! (:errors ctx) conj (error-map error))))
 
-;; Заголовок функции без `function` выглядит как `имя ( ... ) requires|returns`.
+;; Заголовок функции без `function` выглядит как `имя ( ... ) requires|returns`,
+;; заголовок формулы - как `имя ( ... ) =>`.
 ;; Вызов в начале оператора так выглядеть не может, поэтому по `)` и следующему
 ;; ключевому слову начало функции отличается от обычного кода.
 (defn- bare-function-start? [ctx]
@@ -185,7 +220,7 @@
               (case (:type t)
                 :LPAREN (recur (inc j) (inc depth))
                 :RPAREN (if (= depth 1)
-                          (contains? #{:REQUIRES :RETURNS} (:type (get tokens (inc j))))
+                          (contains? #{:REQUIRES :RETURNS :FARROW} (:type (get tokens (inc j))))
                           (recur (inc j) (dec depth)))
                 (recur (inc j) depth))))))))
 
@@ -193,13 +228,23 @@
   (or (= :FUNCTION (:type (current-token ctx)))
       (bare-function-start? ctx)))
 
+;; Пропускает сломанный оператор целиком: до `;` вне фигурных скобок или до конца его блока,
+;; вместе с веткой `else`. `;` и `}` внутри блока не граница: иначе `}` этого блока закрыла бы
+;; внешний, и одна ошибка превращалась бы в каскад ложных. Непарная `}` принадлежит внешнему блоку.
 (defn- recover-statement! [ctx before]
-  (loop []
-    (when-not (contains? #{:EOF :RBRACE :SEMI :FUNCTION} (:type (current-token ctx)))
-      (advance! ctx)
-      (recur)))
-  (when (= :SEMI (:type (current-token ctx)))
-    (advance! ctx))
+  (loop [depth 0]
+    (let [type (:type (current-token ctx))]
+      (cond
+        (or (= :EOF type) (function-start? ctx)) nil
+        (and (= :RBRACE type) (zero? depth)) nil
+        :else
+        (let [depth' (case type :LBRACE (inc depth) :RBRACE (dec depth) depth)
+              statement-end? (and (zero? depth') (contains? #{:SEMI :RBRACE} type))]
+          (advance! ctx)
+          (cond
+            (not statement-end?) (recur depth')
+            (match! ctx :ELSE) (recur 0)
+            :else nil)))))
   (when (and (= before @(:index ctx))
              (not (contains? #{:EOF :RBRACE :FUNCTION} (:type (current-token ctx)))))
     (advance! ctx)))
@@ -213,11 +258,7 @@
       (recur))))
 
 (defn- parse-program-tokens [ctx]
-  (letfn [(parse-type []
-            (expect! ctx :INT_TYPE "type 'int'")
-            (if (match! ctx :LBRACKET)
-              (do (expect! ctx :RBRACKET "']'") :int-array)
-              :int))
+  (letfn [(parse-type [] (parse-type! ctx))
           (parse-variable []
             (let [name-token (expect! ctx :IDENT "identifier")]
               (expect! ctx :COLON "':'")
@@ -357,6 +398,11 @@
               (expect! ctx :LPAREN "'('")
               (let [params (parse-comma-list parse-variable :RPAREN)]
                 (expect! ctx :RPAREN "')'")
+                (if (match! ctx :FARROW)
+                 (let [body (parse-tokens-expression ctx)]
+                   (expect! ctx :SEMI "';'")
+                   (node :formula function-token
+                         {:name (:text name-token) :params params :body body}))
                 (let [requires (when (match! ctx :REQUIRES)
                                  (parse-tokens-expression ctx))]
                   (expect! ctx :RETURNS "'returns'")
@@ -377,7 +423,12 @@
                                    :params params :returns returns :body body})
                       requires (assoc :requires requires)
                       ensures (assoc :ensures ensures)
-                      locals (assoc :locals locals)))))))
+                      locals (assoc :locals locals))))))))
+          (module-node [position items]
+            (let [{formulas true functions false} (group-by #(= :formula (:node %)) items)]
+              (node :module position
+                    (cond-> {:functions (vec functions)}
+                      formulas (assoc :formulas (vec formulas))))))
           (parse-module []
             (loop [functions []]
               (case (if (bare-function-start? ctx) :FUNCTION (:type (current-token ctx)))
@@ -385,9 +436,8 @@
                        (do (record-error! ctx
                                           (try (parse-error! ctx "function declaration")
                                                (catch clojure.lang.ExceptionInfo error error)))
-                           (node :module (current-token ctx) {:functions functions}))
-                       (node :module (or (first (:tokens ctx)) (current-token ctx))
-                             {:functions functions}))
+                           (module-node (current-token ctx) functions))
+                       (module-node (or (first (:tokens ctx)) (current-token ctx)) functions))
                 :FUNCTION
                 (let [before @(:index ctx)
                       result (try {:function (parse-function)}
@@ -410,10 +460,13 @@
   [source]
   (let [source (str source)]
     (try
-      (let [tokens (lexer/scan @compiled-lexer source)
+      (let [{:keys [tokens errors]} (lexer/scan-all @compiled-lexer source)
             ctx (assoc (context tokens (source-end-position source))
                        :errors (atom []) :unwound-at (atom -1))
             ast (parse-program-tokens ctx)]
-        {:ast ast :errors @(:errors ctx)})
+        {:ast ast
+         :errors (vec (sort-by (juxt :line :column)
+                               (concat (map #(select-keys % [:message :line :column :found]) errors)
+                                       @(:errors ctx))))})
       (catch clojure.lang.ExceptionInfo error
         {:ast nil :errors [(error-map error)]}))))

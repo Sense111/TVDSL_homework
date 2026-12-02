@@ -4,7 +4,7 @@
 
 ## Конвейер
 
-Строка Funny -> `t0.pipeline/run` (типы hw3) -> `t1.semantic` (запись в массив только после присваивания) -> `hw4.ir/gen-module` -> `hw4.opt/optimize-module` -> `t1.codegen` (ASM 9.9.1) -> `.class` в памяти.
+Строка Funny -> `t0.pipeline/run` (типы hw3) -> `hw4.ir/gen-module` -> `hw4.opt/optimize-module` -> `t1.codegen` (ASM 9.9.1) -> `.class` в памяти.
 
 `t1.compile/compile-source` возвращает `{:class-name :bytes}` или `{:errors [...]}`. Третий аргумент — опции: `{:optimize false}` выключает оптимизации, флаги `hw4.opt` (`:const-prop :algebra :dce :cse`) передаются как есть.
 
@@ -20,7 +20,9 @@
 lein test
 ```
 
-Примеры Funny: `examples/fill_ok.funny` (корректная запись в массив), `examples/fill_bad.funny` (запись до присваивания, ошибка `:uninitialized-array`).
+Примеры Funny: `examples/fill_ok.funny` (корректная запись в массив).
+
+Чтение и запись локальной переменной или результата до присваивания — не ошибка компиляции (`funny.md`: содержимое не определено). В этой реализации такой массив пуст, поэтому обращение к его элементу бросает `ArrayIndexOutOfBoundsException`.
 
 ## Ограничения T1
 

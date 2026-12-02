@@ -85,7 +85,7 @@
            [(wrap "" "assert p; r = 1;") :type-mismatch 2 8 "must be bool"]
            [(wrap " uses t" "t = p;\nt = a;") :type-mismatch 3 5 "Cannot assign int[] to 't' of type int"]
            [(wrap " uses t" "r = t;\n t = 1;") :cannot-infer 2 5 "read before its first assignment"]
-           [(wrap " uses t" "t = p < 1; r = 1;") :cannot-infer 2 7 "bool"]
+           [(wrap " uses t" "t = p < 1; r = t + 1;") :type-mismatch 2 18 "expects int operands"]
            [(str "function f(x: int) requires r > 0 returns r: int { r = x; }")
             :not-visible 1 29 "not visible in requires"]
            [(str "function f(x: int) returns r: int ensures r > t uses t: int { t = x; r = t; }")
@@ -196,3 +196,72 @@
 (deftest upstream-syntax-without-function-keyword-is-checked
   (is (empty? (errors "g(x: int) returns r: int { r = x; }\nf() returns r: int uses t { t = g(1); r = t; }")))
   (expect-error "f(x: int) returns r: int { r = zz; }" :unknown-name 1 32 "Unknown name 'zz'"))
+
+;; формулы и кванторы
+
+(defn- kinds [source] (mapv :kind (errors source)))
+
+(def ^:private pos-formula "pos(a: int[], n: int) => forall (k: int | k < n -> a[k] > 0);\n")
+
+(deftest formulas-and-quantifiers-in-predicates
+  (is (empty? (errors (str pos-formula
+                           "f(a: int[]) requires pos(a, 1) returns r: int ensures exists (k: int | k == r)\n"
+                           "{ r = 0; while (r < 1) invariant pos(a, r) r = r + 1; assert pos(a, r); assume not pos(a, 0); }")))))
+
+(deftest formula-reference-errors
+  (is (= [:arity] (kinds (str pos-formula "f(a: int[]) returns r: int { r = 1; assert pos(a); }"))))
+  (is (= [:type-mismatch] (kinds (str pos-formula "f(a: int[]) returns r: int { r = 1; assert pos(r, 1); }"))))
+  (is (= [:predicate-only] (kinds (str pos-formula "f(a: int[]) returns r: int { r = 1; if (pos(a, 1)) r = 2; }"))))
+  (is (= [:predicate-only] (kinds "f() returns r: int { r = 1; if (forall (k: int | k > 0)) r = 2; }")))
+  (is (= [:duplicate-declaration] (kinds (str pos-formula "pos(x: int) => true; f() returns r: int r = 1;"))))
+  (is (= [:duplicate-declaration] (kinds "g(x: int) => true; g() returns r: int r = 1;"))))
+
+(deftest quantified-variable-scope
+  (is (= [:duplicate-declaration]
+         (kinds "f(x: int) returns r: int { r = x; assert forall (x: int | x > 0); }")))
+  (is (= [:duplicate-declaration]
+         (kinds "f() returns r: int { r = 1; assert forall (k: int | exists (k: int | k > 0)); }")))
+  (is (= [:duplicate-declaration]
+         (kinds "f() returns r: int { r = 1; assert forall (k: int | k > 0); k = 2; }")))
+  (is (= [:unknown-name]
+         (kinds "f() returns r: int { r = 1; assert (forall (k: int | k > 0)) and k > 0; }")))
+  (is (empty? (errors "f(x: int) requires forall (r: int | r > x) returns r: int r = x;")))
+  (is (= [:unknown-name] (kinds "p(a: int) => a > b; f() returns r: int r = 1;"))))
+
+(deftest contract-quantifier-does-not-clash-with-body-locals
+  ;; локальные не входят в область видимости requires/ensures
+  (is (empty? (errors (str "f(x: int) requires forall (k: int | k > x) returns r: int "
+                           "ensures exists (m: int | m == r) { k = x; m = k; r = m; }")))))
+
+;; расширение типов: bool и array<int>
+
+(deftest bool-is-a-first-class-type
+  (is (empty? (errors (str "g(x: bool, y: int) returns r: bool, n: int { r = not x and y > 0; n = y; }\n"
+                           "f(flag: bool) returns b: bool uses t: bool, u, v, k: int {\n"
+                           "  t = flag; u = t or false; b, k = g(u, 1);\n"
+                           "  if (b) v = 1; else v = 0; while (t and v == 1) t = t != true;\n"
+                           "  assert b == u or forall (z: bool | z or not z); }")))))
+
+(deftest array-generic-syntax-is-int-array
+  (let [{:keys [ast errors]} (types/check-source
+                              "f(a: array<int>) returns b: int[] uses c: array<int> { c = a; b = c; }")]
+    (is (empty? errors) (pr-str errors))
+    (is (= {:params [:int-array] :returns [:int-array]} (:signature (first (:functions ast)))))))
+
+(deftest bool-type-errors
+  (doseq [[source fragment]
+          [["f(x: bool) returns r: int { r = x; }" "Cannot assign bool to 'r' of type int"]
+           ["f(x: bool) returns r: int { r = x + 1; }" "expects int operands"]
+           ["f(x: bool) returns r: int { if (x == 1) r = 1; }" "operands of the same type"]
+           ["f(x: bool, y: bool) returns r: int { if (x < y) r = 1; }" "expects int operands"]
+           ["f(x: int) returns r: int { if (not x) r = 1; }" "expects bool operands"]
+           ["g(x: bool) returns r: int { r = 1; } f() returns r: int { r = g(1); }" "must be bool, got int"]
+           ["f(a: int[]) returns r: int uses b: int[] { b = a; b[0] = true; r = 1; }" "element must be int"]]]
+    (let [errs (errors source)]
+      (is (= 1 (count errs)) (pr-str source errs))
+      (is (str/includes? (str (:message (first errs))) fragment) (pr-str errs)))))
+
+(deftest only-array-of-int-is-supported
+  (is (str/includes? (:message (first (errors "f(a: array<bool>) returns r: int r = 1;"))) "'int'"))
+  (is (empty? (errors "f(array: int, bool: int) returns r: int r = array + bool;"))
+      "array и bool не зарезервированы"))

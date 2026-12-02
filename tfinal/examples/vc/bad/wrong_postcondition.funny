@@ -1,0 +1,3 @@
+max(a: int, b: int) returns r: int ensures r >= a and r >= b {
+    if (a > b) r = a; else r = a;
+}

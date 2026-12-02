@@ -1,0 +1,7 @@
+div(x: int, y: int) returns r: int { r = x / y; }
+at(a: int[], i: int) returns r: int { r = a[i]; }
+put(a: int[], i: int) returns b: int[] { b = a; b[i] = 1; }
+// результат деления не используется: DCE не должен убрать исключение
+deadDiv(x: int) returns r: int uses t: int { t = 1 / x; r = 7; }
+deadRead(a: int[]) returns r: int uses t: int { t = a[0]; r = 7; }
+forever(n: int) returns r: int { r = forever(n + 1); }

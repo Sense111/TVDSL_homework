@@ -1,5 +1,5 @@
 (ns hw2.parser-test
-  (:require [clojure.test :refer [deftest is]]
+  (:require [clojure.test :refer [deftest is testing]]
             [hw2.parser :as parser]))
 
 (defn- without-positions [value]
@@ -165,3 +165,51 @@
   (let [{:keys [ast errors]} (parser/parse "f() returns r: int { foo(1); r = 1; }")]
     (is (= ["f"] (mapv :name (:functions ast))))
     (is (= 1 (count errors)))))
+
+(deftest parser-parses-formula-and-quantifier
+  (let [{:keys [ast errors]} (parser/parse (str "pos(a: int[]) => forall (k: int | k >= 0 → a[k] > 0);\n"
+                                                "f(a: int[]) returns r: int { assert pos(a); r = 1; }"))
+        formula (first (:formulas ast))]
+    (is (empty? errors) (pr-str errors))
+    (is (= ["f"] (mapv :name (:functions ast))))
+    (is (= "pos" (:name formula)))
+    (is (= {:node :quantifier :quantifier :forall} (select-keys (:body formula) [:node :quantifier])))
+    (is (= {:name "k" :type :int} (select-keys (:variable (:body formula)) [:name :type])))
+    (is (= :IMPLIES (:operator (:body (:body formula)))))))
+
+(deftest parser-reports-broken-quantifier-and-formula
+  (is (seq (:errors (parser/parse "p(a: int) => exists (k: int k > a); f() returns r: int r = 1;"))))
+  (is (seq (:errors (parser/parse "p(a: int) => a > 0 f() returns r: int r = 1;")))))
+
+(deftest recovery-skips-whole-block-of-broken-statement
+  (testing "ошибка в заголовке if/while: блок пропускается целиком, следующие операторы разбираются"
+    (doseq [broken ["if (a > ) { r = 1; r = 2; }"
+                    "if a > 0) { r = 1; } else { r = 2; }"
+                    "if (a > ) r = 1; else r = 2;"
+                    "if (a > ) { r = 1; } else if (a < 0) { r = 2; } else r = 4;"
+                    "while (a > 0 { r = 1; { r = 2; } }"
+                    "while (a > 0) invariant (a > { r = 1; }"
+                    "if (a > 0) r = ; else { r = 2; r = 5; }"]]
+      (let [{:keys [ast errors]} (parser/parse (str "f(a: int) returns r: int { " broken " r = 3; }\n"
+                                                    "g() returns x: int x = 1;"))]
+        (is (= 1 (count errors)) (str broken " " (pr-str (map :message errors))))
+        (is (= ["f" "g"] (mapv :name (:functions ast))) broken)
+        (is (= ["r"] (mapv :target (:statements (:body (first (:functions ast)))))) broken))))
+  (testing "незакрытый пропускаемый блок не поглощает следующую функцию"
+    (let [{:keys [ast]} (parser/parse "f() returns r: int { if (r > ) { r = 1; \ng() returns x: int x = 1;")]
+      (is (= "g" (:name (last (:functions ast))))))))
+
+(deftest all-lexical-errors-are-reported-without-duplicates
+  (testing "обе ошибки, без вторичных синтаксических на тех же местах"
+    (let [{:keys [errors ast]} (parser/parse "f() returns r: int { r = @; r = $; r = 3; }\ng() returns x: int { x = 01; }")]
+      (is (= [[1 26] [1 33] [2 27]] (mapv (juxt :line :column) (sort-by (juxt :line :column) errors)))
+          (pr-str (map :message errors)))
+      (is (= ["f" "g"] (mapv :name (:functions ast))))))
+  (testing "настоящая синтаксическая ошибка рядом с лексической не теряется"
+    (let [{:keys [errors]} (parser/parse "f() returns r: int { r = @; r = ; }")]
+      (is (= [[1 26] [1 33]] (mapv (juxt :line :column) errors)) (pr-str (map :message errors)))))
+  (testing "мусор в заголовке и на верхнем уровне"
+    (doseq [source ["f(a@: int) returns r: int r = 1;" "@ f() returns r: int r = 1;" "f() returns r: int r = 1; #"
+                    "f() returns r: int { r = 1 @ 2; }" "@"]]
+      (let [{:keys [errors]} (parser/parse source)]
+        (is (= 1 (count errors)) (str source " " (pr-str (map :message errors))))))))

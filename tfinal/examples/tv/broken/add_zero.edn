@@ -1,0 +1,3 @@
+;; испорченное правило: add x,0 -> x+1
+{:before [[:bin :add "a" "x" 0]]
+ :after  [[:bin :add "a" "x" 1]]}

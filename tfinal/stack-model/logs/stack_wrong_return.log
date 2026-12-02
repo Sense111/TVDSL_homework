@@ -1,0 +1,279 @@
+*** This is NuSMV 2.6.0 (compiled on Wed Oct 14 15:36:56 2015)
+*** Enabled addons are: compass
+*** For more information on NuSMV see <http://nusmv.fbk.eu>
+*** or email to <nusmv-users@list.fbk.eu>.
+*** Please report bugs to <Please report bugs to <nusmv-users@fbk.eu>>
+
+*** Copyright (c) 2010-2014, Fondazione Bruno Kessler
+
+*** This version of NuSMV is linked to the CUDD library version 2.4.1
+*** Copyright (c) 1995-2004, Regents of the University of Colorado
+
+*** This version of NuSMV is linked to the MiniSat SAT solver. 
+*** See http://minisat.se/MiniSat.html
+*** Copyright (c) 2003-2006, Niklas Een, Niklas Sorensson
+*** Copyright (c) 2007-2010, Niklas Sorensson
+
+-- specification AG !(depth = MaxDepth)  is false
+-- as demonstrated by the following execution sequence
+Trace Description: CTL Counterexample 
+Trace Type: Counterexample 
+  -> State: 1.1 <-
+    pc = mainStart
+    depth = 0
+    frame0 = none
+    frame1 = none
+    frame2 = none
+    op = callF
+    watch = idle
+    watchDepth = 0
+    watchRet = none
+    startWatch = FALSE
+    outOfBounds = FALSE
+    MaxDepth = 3
+    doPush = TRUE
+    fits = TRUE
+    popped = none
+    top = none
+    site = retMain
+    target = fEntry
+    isReturn = FALSE
+    isCall = TRUE
+  -> State: 1.2 <-
+    pc = fEntry
+    depth = 1
+    frame0 = retMain
+    startWatch = TRUE
+    popped = retMain
+    top = retMain
+    site = retRec
+  -> State: 1.3 <-
+    depth = 2
+    frame1 = retRec
+    watch = waiting
+    watchDepth = 1
+    watchRet = retRec
+    startWatch = FALSE
+    top = retRec
+  -> State: 1.4 <-
+    depth = 3
+    frame2 = retRec
+    doPush = FALSE
+    fits = FALSE
+    popped = retRec
+-- specification AG !(watch = returnedRight & pc = mainDone)  is false
+-- as demonstrated by the following execution sequence
+Trace Description: CTL Counterexample 
+Trace Type: Counterexample 
+  -> State: 2.1 <-
+    pc = mainStart
+    depth = 0
+    frame0 = none
+    frame1 = none
+    frame2 = none
+    op = callF
+    watch = idle
+    watchDepth = 0
+    watchRet = none
+    startWatch = FALSE
+    outOfBounds = FALSE
+    MaxDepth = 3
+    doPush = TRUE
+    fits = TRUE
+    popped = none
+    top = none
+    site = retMain
+    target = fEntry
+    isReturn = FALSE
+    isCall = TRUE
+  -> State: 2.2 <-
+    pc = fEntry
+    depth = 1
+    frame0 = retMain
+    popped = retMain
+    top = retMain
+    site = retRec
+  -> State: 2.3 <-
+    depth = 2
+    frame1 = retRec
+    startWatch = TRUE
+    top = retRec
+  -> State: 2.4 <-
+    depth = 3
+    frame2 = retRec
+    op = leave
+    watch = waiting
+    watchDepth = 2
+    watchRet = retRec
+    startWatch = FALSE
+    doPush = FALSE
+    fits = FALSE
+    popped = retRec
+    site = retG1
+    target = gExit
+    isCall = FALSE
+  -> State: 2.5 <-
+    pc = fExit
+    op = callF
+    site = retRec
+    target = fEntry
+    isReturn = TRUE
+  -> State: 2.6 <-
+    pc = retRec
+    depth = 2
+    watch = returnedRight
+    fits = TRUE
+    popped = retMain
+    site = retG2
+    isReturn = FALSE
+  -> State: 2.7 <-
+    pc = fExit
+    site = retRec
+    isReturn = TRUE
+  -> State: 2.8 <-
+    pc = retMain
+    depth = 1
+    top = retMain
+    isReturn = FALSE
+  -> State: 2.9 <-
+    pc = mainDone
+-- specification  G depth <= MaxDepth  is true
+-- specification  G !outOfBounds  is true
+-- specification  G watch != returnedWrong  is false
+-- as demonstrated by the following execution sequence
+Trace Description: LTL Counterexample 
+Trace Type: Counterexample 
+  -> State: 3.1 <-
+    pc = mainStart
+    depth = 0
+    frame0 = none
+    frame1 = none
+    frame2 = none
+    op = callF
+    watch = idle
+    watchDepth = 0
+    watchRet = none
+    startWatch = FALSE
+    outOfBounds = FALSE
+    MaxDepth = 3
+    doPush = TRUE
+    fits = TRUE
+    popped = none
+    top = none
+    site = retMain
+    target = fEntry
+    isReturn = FALSE
+    isCall = TRUE
+  -> State: 3.2 <-
+    pc = fEntry
+    depth = 1
+    frame0 = retMain
+    op = callG
+    startWatch = TRUE
+    popped = retMain
+    top = retMain
+    site = retG1
+    target = gExit
+  -> State: 3.3 <-
+    pc = gExit
+    depth = 2
+    frame1 = retG1
+    op = callF
+    watch = waiting
+    watchDepth = 1
+    watchRet = retG1
+    startWatch = FALSE
+    doPush = FALSE
+    top = retG1
+    site = retRec
+    target = fEntry
+    isReturn = TRUE
+    isCall = FALSE
+  -> State: 3.4 <-
+    pc = retMain
+    depth = 1
+    watch = returnedWrong
+    top = retMain
+    isReturn = FALSE
+  -- Loop starts here
+  -> State: 3.5 <-
+    pc = mainDone
+  -> State: 3.6 <-
+-- specification  G (watch = waiting ->  F (watch = returnedRight | pc = stackOverflow))  is false
+-- as demonstrated by the following execution sequence
+Trace Description: LTL Counterexample 
+Trace Type: Counterexample 
+  -> State: 4.1 <-
+    pc = mainStart
+    depth = 0
+    frame0 = none
+    frame1 = none
+    frame2 = none
+    op = callF
+    watch = idle
+    watchDepth = 0
+    watchRet = none
+    startWatch = FALSE
+    outOfBounds = FALSE
+    MaxDepth = 3
+    doPush = TRUE
+    fits = TRUE
+    popped = none
+    top = none
+    site = retMain
+    target = fEntry
+    isReturn = FALSE
+    isCall = TRUE
+  -> State: 4.2 <-
+    pc = fEntry
+    depth = 1
+    frame0 = retMain
+    startWatch = TRUE
+    popped = retMain
+    top = retMain
+    site = retRec
+  -> State: 4.3 <-
+    depth = 2
+    frame1 = retRec
+    watch = waiting
+    watchDepth = 1
+    watchRet = retRec
+    startWatch = FALSE
+    top = retRec
+  -> State: 4.4 <-
+    depth = 3
+    frame2 = retRec
+    op = leave
+    doPush = FALSE
+    fits = FALSE
+    popped = retRec
+    site = retG1
+    target = gExit
+    isCall = FALSE
+  -> State: 4.5 <-
+    pc = fExit
+    op = callF
+    site = retRec
+    target = fEntry
+    isReturn = TRUE
+  -> State: 4.6 <-
+    pc = retRec
+    depth = 2
+    fits = TRUE
+    popped = retMain
+    site = retG2
+    isReturn = FALSE
+  -> State: 4.7 <-
+    pc = fExit
+    site = retRec
+    isReturn = TRUE
+  -> State: 4.8 <-
+    pc = retMain
+    depth = 1
+    watch = returnedWrong
+    top = retMain
+    isReturn = FALSE
+  -- Loop starts here
+  -> State: 4.9 <-
+    pc = mainDone
+  -> State: 4.10 <-
