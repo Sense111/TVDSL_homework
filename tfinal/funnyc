@@ -1,0 +1,12 @@
+#!/bin/sh
+# Обёртка над CLI компилятора: при необходимости (пере)собирает jar и запускает его.
+# Относительные пути в аргументах считаются от текущего каталога.
+set -eu
+here=$(cd "$(dirname "$0")" && pwd)
+jar="$here/target/funnyc.jar"
+if [ ! -f "$jar" ] || [ -n "$(find "$here/src" "$here/project.clj" "$here"/../t1/src "$here"/../t1/java \
+      "$here"/../t0/src "$here"/../hw1/src "$here"/../hw2/src "$here"/../hw3/src "$here"/../hw4/src \
+      -type f -newer "$jar" -print | head -n 1)" ]; then
+    (cd "$here" && lein uberjar) >&2
+fi
+exec java -jar "$jar" "$@"

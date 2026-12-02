@@ -74,7 +74,7 @@
    {(int \() [:LPAREN] (int \)) [:RPAREN] (int \[) [:LBRACKET] (int \]) [:RBRACKET]
     (int \{) [:LBRACE] (int \}) [:RBRACE] (int \,) [:COMMA] (int \;) [:SEMI]
     (int \:) [:COLON] (int \+) [:PLUS] (int \-) [:MINUS] (int \*) [:STAR]
-    (int \/) [:SLASH] (int \<) [:LT] (int \>) [:GT] (int \=) [:EQ]}))
+    (int \/) [:SLASH] (int \|) [:BAR] (int \<) [:LT] (int \>) [:GT] (int \=) [:EQ]}))
 
 (deftest scanner-handles-every-single-ascii-character
   (doseq [code (range 128)]
@@ -113,3 +113,20 @@
   (is (= [:IDENT :IDENT]
          (mapv :type (lexer/scan @test-lexer "a // ок\r\nb"))))
   (is (thrown? clojure.lang.ExceptionInfo (lexer/scan @test-lexer "a λ // ок"))))
+
+(deftest scanner-recognizes-predicate-tokens
+  (is (= [:FORALL :EXISTS :IDENT :BAR :FARROW :EQ :EQEQ]
+         (mapv :type (lexer/scan @test-lexer "forall exists forallx | => = =="))))
+  (is (= [{:type :IDENT :text "a" :line 1 :column 1}
+          {:type :IMPLIES :text "→" :line 1 :column 3}
+          {:type :IDENT :text "b" :line 1 :column 5}]
+         (lexer/scan @test-lexer "a → b"))))
+
+(deftest scan-all-collects-every-lexical-error
+  (let [{:keys [tokens errors]} (lexer/scan-all @test-lexer "a @ b;\n  $# 007 + 0 ж")]
+    (is (= [[1 3 "@"] [2 3 "$#"] [2 7 "007"] [2 14 "ж"]]
+           (mapv (juxt :line :column :found) errors)))
+    ;; на месте каждой ошибки - токен :ERROR, разбор остального продолжается
+    (is (= [:IDENT :ERROR :IDENT :SEMI :ERROR :ERROR :PLUS :INT :ERROR] (mapv :type tokens))))
+  (is (= {:tokens (lexer/scan @test-lexer "x = 1;") :errors []}
+         (lexer/scan-all @test-lexer "x = 1;"))))

@@ -1,0 +1,22 @@
+// копирование массива и функциональное обновление: исходный массив не меняется
+swapped(a: int[], i: int, j: int) returns b: int[] uses t: int {
+    b = a;
+    t = b[i];
+    b[i] = b[j];
+    b[j] = t;
+}
+copyThenWrite(a: int[]) returns before: int, after: int uses b: int[] {
+    b = a;
+    b[0] = a[0] + 100;
+    before = a[0];
+    after = b[0];
+}
+reverse(a: int[]) returns b: int[] uses i: int, n: int {
+    n = length(a);
+    b = a;
+    i = 0;
+    while (i < n) {
+        b[i] = a[n - 1 - i];
+        i = i + 1;
+    }
+}

@@ -1,0 +1,119 @@
+-- Стек вызовов с ограниченной глубиной (MaxDepth = 3). ОШИБКА: при возврате берётся не тот кадр.
+-- Моделируемая программа:
+--   main:  call f (адрес возврата retMain);  done
+--   f:     fEntry:  недетерминированно call f (retRec), call g (retG1) или сразу выход
+--          retRec:  call g (retG2) или выход
+--          retG1, retG2: выход
+--   g:     выход
+-- Вызов при заполненном стеке не пишет кадр, а останавливает программу в stackOverflow
+-- (аналог StackOverflowError в JVM).
+MODULE main
+DEFINE
+  MaxDepth := 3;
+
+VAR
+  pc : {mainStart, mainDone, fEntry, fExit, gExit, retMain, retRec, retG1, retG2,
+        stackOverflow, crashed};
+  depth : 0..4;
+  frame0 : {none, retMain, retRec, retG1, retG2};
+  frame1 : {none, retMain, retRec, retG1, retG2};
+  frame2 : {none, retMain, retRec, retG1, retG2};
+  op : {callF, callG, leave};
+  -- наблюдатель: недетерминированно выбирает один вызов и ждёт возврата из него
+  watch : {idle, waiting, returnedRight, returnedWrong};
+  watchDepth : 0..3;
+  watchRet : {none, retMain, retRec, retG1, retG2};
+  startWatch : boolean;
+  -- запись за границей массива кадров
+  outOfBounds : boolean;
+
+DEFINE
+  isCall := (pc = mainStart) | (pc = fEntry & op in {callF, callG}) | (pc = retRec & op = callG);
+  isReturn := pc in {fExit, gExit} & depth > 0;
+  target := case
+    pc = mainStart : fEntry;
+    op = callF : fEntry;
+    TRUE : gExit;
+  esac;
+  site := case
+    pc = mainStart : retMain;
+    pc = retRec : retG2;
+    op = callF : retRec;
+    TRUE : retG1;
+  esac;
+  -- кадр на вершине стека
+  top := case
+    depth = 1 : frame0;
+    depth = 2 : frame1;
+    depth = 3 : frame2;
+    TRUE : none;
+  esac;
+  popped := case                                      -- ОШИБКА: берётся кадр под вершиной
+    depth = 2 : frame0;
+    depth = 3 : frame1;
+    TRUE : top;
+  esac;
+  fits := depth < MaxDepth;
+  doPush := isCall & fits;                            -- GUARD-RULE
+
+ASSIGN
+  init(pc) := mainStart;
+  init(depth) := 0;
+  init(frame0) := none;
+  init(frame1) := none;
+  init(frame2) := none;
+  init(watch) := idle;
+  init(watchDepth) := 0;
+  init(watchRet) := none;
+  init(outOfBounds) := FALSE;
+
+  next(pc) := case
+    isCall & doPush : target;
+    isCall : stackOverflow;                           -- OVERFLOW-RULE
+    isReturn & popped = none : crashed;
+    isReturn : popped;
+    pc = fEntry : fExit;
+    pc = retRec : fExit;
+    pc in {retG1, retG2} : fExit;
+    pc = retMain : mainDone;
+    TRUE : pc;
+  esac;
+
+  next(depth) := case
+    doPush & depth < 4 : depth + 1;
+    isReturn : depth - 1;
+    TRUE : depth;
+  esac;
+
+  next(frame0) := case doPush & depth = 0 : site; TRUE : frame0; esac;
+  next(frame1) := case doPush & depth = 1 : site; TRUE : frame1; esac;
+  next(frame2) := case doPush & depth = 2 : site; TRUE : frame2; esac;
+
+  next(outOfBounds) := outOfBounds | (doPush & depth >= MaxDepth);
+
+  next(watch) := case
+    watch = idle & startWatch & doPush : waiting;
+    watch = waiting & isReturn & depth = watchDepth + 1 & popped = watchRet : returnedRight;
+    watch = waiting & isReturn & depth = watchDepth + 1 : returnedWrong;
+    TRUE : watch;
+  esac;
+  next(watchDepth) := case
+    watch = idle & startWatch & doPush & depth <= 3 : depth;
+    TRUE : watchDepth;
+  esac;
+  next(watchRet) := case
+    watch = idle & startWatch & doPush : site;
+    TRUE : watchRet;
+  esac;
+
+-- P1 safety: длина стека не превышает MaxDepth
+LTLSPEC NAME depth_bounded := G (depth <= MaxDepth)
+-- P2 safety: нет записи за границей массива кадров
+LTLSPEC NAME frames_in_bounds := G !outOfBounds
+-- P3 safety: ни один наблюдаемый возврат не идёт на чужой адрес
+LTLSPEC NAME no_wrong_return := G (watch != returnedWrong)
+-- P4 liveness: каждый вызов возвращается на свой адрес, если стек не переполнился
+LTLSPEC NAME call_returns := G (watch = waiting -> F (watch = returnedRight | pc = stackOverflow))
+-- проверки, что модель не вырождена: эти формулы должны быть ЛОЖНЫ (состояния достижимы)
+CTLSPEC NAME full_stack_unreachable := AG !(depth = MaxDepth)
+CTLSPEC NAME watch_never_succeeds := AG !(watch = returnedRight & pc = mainDone)

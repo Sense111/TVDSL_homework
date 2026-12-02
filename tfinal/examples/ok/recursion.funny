@@ -1,0 +1,8 @@
+fact(n: int) returns r: int { if (n <= 1) r = 1; else r = n * fact(n - 1); }
+fib(n: int) returns r: int { if (n < 2) r = n; else r = fib(n - 1) + fib(n - 2); }
+// взаимная рекурсия
+isEven(n: int) returns r: int { if (n == 0) r = 1; else r = isOdd(n - 1); }
+isOdd(n: int) returns r: int { if (n == 0) r = 0; else r = isEven(n - 1); }
+sumFrom(a: int[], i: int) returns r: int {
+    if (i >= length(a)) r = 0; else r = a[i] + sumFrom(a, i + 1);
+}

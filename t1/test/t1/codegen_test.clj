@@ -69,30 +69,28 @@
     (is (= [1 2 3] (elems a)) "исходный массив не изменился")
     (is (not (identical? a b)))))
 
-(deftest write-to-unassigned-array-is-rejected
-  (let [r (c/compile-source "function mk(n: int) returns a: int[] { a[0] = n; }")
-        e (first (:errors r))]
-    (is (nil? (:bytes r)))
-    (is (= :uninitialized-array (:kind e)))
-    (is (= :semantic (:phase e)))
-    (is (= [1 40] [(:line e) (:column e)]))))
+(deftest write-to-unassigned-array-compiles-and-fails-at-run-time
+  (testing "чтение и запись до присваивания — не ошибка компиляции (funny.md); массив не определён,
+            здесь он пустой, поэтому запись выходит за границы"
+    (let [cls (load-class "function mk(n: int) returns a: int[] { a[0] = n; }")]
+      (is (thrown? ArrayIndexOutOfBoundsException (call cls "mk" (int 1)))))))
 
 (deftest write-to-array-after-assignment-is-allowed
   (let [cls (load-class "function mk(s: int[], n: int) returns a: int[] { a = s; a[0] = n; a[1] = n + 1; }")]
     (is (= [7 8 3] (elems (call cls "mk" (arr 1 2 3) (int 7)))))))
 
-(deftest array-assignment-in-branches
-  (testing "присвоено в обеих ветках — запись допустима"
-    (is (nil? (:errors (c/compile-source "function f(s: int[], c: int) returns a: int[] {
-                                            if (c > 0) a = s; else a = s; a[0] = 1; }")))))
-  (testing "присвоено только в одной ветке (консервативно) — ошибка"
-    (is (= :uninitialized-array
-           (:kind (first (:errors (c/compile-source "function f(s: int[], c: int) returns a: int[] {
-                                                       if (c > 0) a = s; a[0] = 1; }")))))))
-  (testing "присвоено только в теле while — ошибка"
-    (is (= :uninitialized-array
-           (:kind (first (:errors (c/compile-source "function f(s: int[], c: int) returns a: int[] {
-                                                       while (c > 0) { a = s; i = 0; } a[0] = 1; }"))))))))
+(deftest array-assigned-on-some-paths
+  (let [cls (load-class "function constant(s: int[]) returns a: int[] { if (true) a = s; a[0] = 7; }
+                         function branch(s: int[], c: int) returns a: int[] { if (c > 0) a = s; a[0] = 7; }
+                         function loop(s: int[], c: int) returns a: int[] uses i {
+                           i = 0; while (i < c) { a = s; i = i + 1; } a[0] = 7; }")
+        s (arr 1 2 3)]
+    (is (= [7 2 3] (elems (call cls "constant" s))))
+    (is (= [7 2 3] (elems (call cls "branch" s (int 1)))))
+    (is (= [7 2 3] (elems (call cls "loop" s (int 2)))))
+    (testing "на пути без присваивания массив пуст"
+      (is (thrown? ArrayIndexOutOfBoundsException (call cls "branch" s (int 0))))
+      (is (thrown? ArrayIndexOutOfBoundsException (call cls "loop" s (int 0)))))))
 
 (def ^:private examples-dir "examples/")
 
@@ -104,14 +102,7 @@
       (is (= [10 2 3] (elems a)))
       (is (= [1 2 3] (elems src)) "параметр не изменился")
       (is (= 15 (call cls "sum" a)))
-      (is (= [7 1] (vec (call cls "divmod" (int 15) (int 2)))))))
-  (testing "fill_bad: ошибка :uninitialized-array с позицией, байт-кода нет"
-    (let [r (c/compile-source (slurp (str examples-dir "fill_bad.funny")))
-          e (first (:errors r))]
-      (is (nil? (:bytes r)))
-      (is (= :uninitialized-array (:kind e)))
-      (is (= :semantic (:phase e)))
-      (is (= [12 3] [(:line e) (:column e)])))))
+      (is (= [7 1] (vec (call cls "divmod" (int 15) (int 2))))))))
 
 (def ^:private differential-source
   "function f(a: int, b: int) returns r: int uses t, u {
@@ -210,3 +201,40 @@
 (deftest errors-are-returned-as-data
   (is (= :syntax (:phase (first (:errors (c/compile-source "function f( returns r: int { r = 1; }"))))))
   (is (= :type-mismatch (:kind (first (:errors (c/compile-source "function f(a: int[]) returns r: int { r = a; }")))))))
+
+(defn- wide
+  "Функция `wide` с n параметрами; возвращает последний."
+  [n]
+  (str "wide(" (clojure.string/join ", " (map #(str "a" % ": int") (range n)))
+       ") returns r: int r = a" (dec n) ";"))
+
+(defn- many-returns [n]
+  (str "many() returns " (clojure.string/join ", " (map #(str "r" % ": int") (range n)))
+       " r" (dec n) " = 7;"))
+
+(deftest jvm-parameter-limit-is-a-compile-error
+  (testing "255 параметров - предел JVM для статического метода"
+    (let [cls (load-class (wide 255))]
+      (is (= 254 (apply call cls "wide" (map int (range 255)))))))
+  (testing "256 - ошибка компиляции с позицией, а не ClassFormatError при загрузке"
+    (let [r (c/compile-source (str "ok() returns r: int r = 1;\n" (wide 256)))
+          e (first (:errors r))]
+      (is (nil? (:bytes r)))
+      (is (= [:codegen :jvm-parameter-limit 2 1] [(:phase e) (:kind e) (:line e) (:column e)]))
+      (is (re-find #"'wide'.*255" (str (:message e))))))
+  (testing "формулы в байт-код не попадают, на них предел не действует"
+    (let [params (clojure.string/join ", " (map #(str "a" % ": int") (range 300)))]
+      (is (nil? (:errors (c/compile-source (str "p(" params ") => true;\nf() returns r: int r = 1;"))))))))
+
+(deftest record-constructor-limit-is-a-compile-error
+  (testing "у конструктора record один слот занят this: 254 поля"
+    (let [r (c/load-module (many-returns 254) "funny.Module" {:tuple :record})]
+      (is (nil? (:errors r)) (pr-str (:errors r)))
+      (is (some? (call (:class r) "many"))))
+    (let [r (c/compile-source (many-returns 255) "funny.Module" {:tuple :record})
+          e (first (:errors r))]
+      (is (nil? (:bytes r)))
+      (is (= [:codegen :jvm-parameter-limit 1 1] [(:phase e) (:kind e) (:line e) (:column e)]))))
+  (testing "обычный кортеж int[] этим не ограничен"
+    (let [cls (load-class (many-returns 300))]
+      (is (= 300 (alength ^ints (call cls "many")))))))

@@ -1,0 +1,5 @@
+p(x: int) => x > 0;
+f() returns r: int {
+    r = 1;
+    if (p(r)) r = 2;
+}

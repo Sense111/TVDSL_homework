@@ -1,0 +1,3 @@
+f() returns r: int {
+    r = nope + 1;
+}

@@ -1,0 +1,3 @@
+;; удаление mov r,r
+{:before [[:bin :add "r" "x" "y"] [:mov "r" "r"] [:neg "s" "r"]]
+ :after  [[:bin :add "r" "x" "y"] [:neg "s" "r"]]}

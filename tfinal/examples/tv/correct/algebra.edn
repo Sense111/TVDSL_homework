@@ -1,0 +1,3 @@
+;; add x,0 -> x ; mul x,1 -> x ; mul x,0 -> 0 ; sub x,x -> 0
+{:before [[:bin :add "a" "x" 0] [:bin :mul "b" "a" 1] [:bin :mul "c" "y" 0] [:bin :sub "d" "y" "y"]]
+ :after  [[:mov "a" "x"] [:mov "b" "a"] [:mov "c" 0] [:mov "d" 0]]}

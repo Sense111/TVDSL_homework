@@ -1,0 +1,4 @@
+// арифметика: приоритеты, унарный минус, усечение деления к нулю, переполнение int
+calc(a: int, b: int) returns r: int { r = -(a + b * 3) - 10 / 3; }
+trunc(a: int, b: int) returns q: int, m: int { q = a / b; m = a - q * b; }
+wrap() returns r: int { r = 2147483647 + 1; }

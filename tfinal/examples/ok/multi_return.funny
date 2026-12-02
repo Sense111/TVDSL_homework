@@ -1,0 +1,26 @@
+// многозначный возврат: int[] для чисел, Object[] для кортежа с массивом
+divmod(x: int, y: int) returns q: int, r: int { q = x / y; r = x - q * y; }
+digits(n: int) returns sum: int, count: int uses x: int, d: int {
+    x = n;
+    sum = 0;
+    count = 0;
+    while (x > 0) {
+        x, d = divmod(x, 10);
+        sum = sum + d;
+        count = count + 1;
+    }
+}
+withMax(a: int[]) returns b: int[], mx: int uses i: int {
+    b = a;
+    mx = a[0];
+    i = 1;
+    while (i < length(a)) {
+        if (a[i] > mx) mx = a[i];
+        i = i + 1;
+    }
+    b[0] = mx;
+}
+useMixed(a: int[]) returns r: int uses c: int[], m: int {
+    c, m = withMax(a);
+    r = c[0] * 1000 + m * 10 + a[0];
+}

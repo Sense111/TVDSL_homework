@@ -1,0 +1,12 @@
+// ветвления и вызов функции по контракту
+abs(x: int) returns r: int ensures r >= 0 and (r == x or r == -x) {
+    if (x >= 0) r = x; else r = -x;
+}
+absMax(a: int, b: int) returns r: int
+    ensures r >= a and r >= -a and r >= b and r >= -b
+    uses p: int, q: int
+{
+    p = abs(a);
+    q = abs(b);
+    if (p > q) r = p; else r = q;
+}

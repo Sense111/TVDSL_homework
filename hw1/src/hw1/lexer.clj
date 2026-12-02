@@ -18,14 +18,15 @@
    ["if" :IF] ["else" :ELSE] ["true" :TRUE] ["false" :FALSE]
    ["assert" :ASSERT] ["assume" :ASSUME] ["invariant" :INVARIANT]
    ["length" :LENGTH] ["int" :INT_TYPE] ["not" :NOT]
-   ["and" :AND] ["or" :OR]])
+   ["and" :AND] ["or" :OR]
+   ["forall" :FORALL] ["exists" :EXISTS]])
 
 (def ^:private operators
-  [["==" :EQEQ] ["!=" :NE] ["<=" :LE] [">=" :GE] ["->" :IMPLIES]
+  [["==" :EQEQ] ["=>" :FARROW] ["!=" :NE] ["<=" :LE] [">=" :GE] ["->" :IMPLIES]
    ["+" :PLUS] ["-" :MINUS] ["*" :STAR] ["/" :SLASH]
    ["<" :LT] [">" :GT] ["=" :EQ] ["," :COMMA] [";" :SEMI] [":" :COLON]
    ["(" :LPAREN] [")" :RPAREN] ["[" :LBRACKET] ["]" :RBRACKET]
-   ["{" :LBRACE] ["}" :RBRACE]])
+   ["{" :LBRACE] ["}" :RBRACE] ["|" :BAR]])
 
 (def ^:private token-specs
   (vec (concat
@@ -72,33 +73,61 @@
                           (when found (str ": " (pr-str found))))
                     {:line line :column column :index index :found found}))))
 
-(defn scan
-  "Сканирует исходный текст по правилу максимального совпадения и возвращает токены с позициями, кроме пропускаемых."
-  [lexer source]
+(defn- match-at
+  "Самый длинный токен с позиции `index`: [конец тип] или nil."
+  [lexer ^String source index]
+  (if (= \→ (.charAt source index))
+    ;; `→` из спецификации Funny - синоним `->`; ДКА работает только по ASCII
+    [(inc index) :IMPLIES]
+    (loop [state (:start lexer), cursor index, last-match nil]
+      (if (>= cursor (count source))
+        last-match
+        (let [ch (.charAt source cursor)
+              next-state (when (contains? ascii ch)
+                           (get-in lexer [:transitions state ch]))]
+          (if (or (nil? next-state) (= next-state (:trap lexer)))
+            last-match
+            (let [next-cursor (inc cursor)
+                  token (get-in lexer [:accepts next-state])]
+              (recur next-state next-cursor
+                     (if token [next-cursor token] last-match)))))))))
+
+(defn- leading-zero? [^String source end token-type text]
+  (and (= token-type :INT) (= text "0") (< end (count source))
+       (Character/isDigit (.charAt source (int end)))))
+
+(defn- bad-end
+  "Конец ошибочного фрагмента с позиции `index`: число с ведущим нулём целиком
+  или подряд идущие символы, с которых не начинается ни один токен."
+  [lexer ^String source index]
+  (if (match-at lexer source index)
+    (or (some (fn [i] (when-not (Character/isDigit (.charAt source (int i))) i))
+              (range index (count source)))
+        (count source))
+    (or (some (fn [i] (when (match-at lexer source i) i))
+              (range (inc index) (count source)))
+        (count source))))
+
+(defn- scan*
+  "Общий цикл. `on-error` получает ex-info лексической ошибки: может бросить его или вернуться,
+  тогда на месте ошибочного фрагмента появляется токен :ERROR и разбор продолжается."
+  [lexer source on-error]
   (let [source (str source)
         size (count source)
-        start-state (:start lexer)
-        trap (:trap lexer)
-        skip-types (:skip-types lexer)]
+        skip-types (:skip-types lexer)
+        error! (fn [message at line column]
+                 (try (lexical-error message source at line column)
+                      (catch clojure.lang.ExceptionInfo e (on-error e))))
+        skip-bad (fn [index line column tokens]
+                   (let [end (bad-end lexer source index)
+                         text (subs source index end)
+                         [next-line next-column] (advance-position text line column)]
+                     [end next-line next-column
+                      (conj tokens {:type :ERROR :text text :line line :column column})]))]
     (loop [index 0, line 1, column 1, tokens []]
       (if (= index size)
         tokens
-        (let [match
-              (loop [state start-state, cursor index, last-match nil]
-                (if (>= cursor size)
-                  last-match
-                  (let [ch (.charAt ^String source cursor)]
-                    (if (not (contains? ascii ch))
-                      last-match
-                      (let [next-state (get-in lexer [:transitions state ch])]
-                        (if (or (nil? next-state) (= next-state trap))
-                          last-match
-                          (let [next-cursor (inc cursor)
-                                token (get-in lexer [:accepts next-state])]
-                            (recur next-state next-cursor
-                                   (if token [next-cursor token] last-match))))))))) ]
-          (when-not match
-            (lexical-error "Unrecognized input" source index line column))
+        (if-let [match (match-at lexer source index)]
           (let [[end token-type] match
                 ;; в комментарии допустим любой символ до конца строки (в т.ч. не-ASCII):
                 ;; ДКА останавливается на первом не-ASCII символе, поэтому дочитываем остаток
@@ -107,12 +136,35 @@
                                 (range end size))
                           size)
                       end)
-                text (subs source index end)
-                next-char (when (< end size) (.charAt ^String source end))]
-            (when (and (= token-type :INT) (= text "0") next-char
-                       (Character/isDigit ^char next-char))
-              (lexical-error "Invalid leading zero in integer" source end line (inc column)))
-            (let [[next-line next-column] (advance-position text line column)
-                  token {:type token-type :text text :line line :column column}]
-              (recur end next-line next-column
-                     (if (contains? skip-types token-type) tokens (conj tokens token))))))))))
+                text (subs source index end)]
+            (if (leading-zero? source end token-type text)
+              (do (error! "Invalid leading zero in integer" end line (inc column))
+                  (let [[end line column tokens] (skip-bad index line column tokens)]
+                    (recur end line column tokens)))
+              (let [[next-line next-column] (advance-position text line column)
+                    token {:type token-type :text text :line line :column column}]
+                (recur end next-line next-column
+                       (if (contains? skip-types token-type) tokens (conj tokens token))))))
+          (do (error! "Unrecognized input" index line column)
+              (let [[end line column tokens] (skip-bad index line column tokens)]
+                (recur end line column tokens))))))))
+
+(defn scan
+  "Сканирует исходный текст по правилу максимального совпадения и возвращает токены с позициями, кроме пропускаемых.
+  На первой лексической ошибке бросает ex-info."
+  [lexer source]
+  (scan* lexer source (fn [error] (throw error))))
+
+(defn scan-all
+  "Как `scan`, но не останавливается на ошибке: {:tokens [...] :errors [...]}. На месте каждого
+  ошибочного фрагмента стоит токен :ERROR; в :found записи об ошибке - весь фрагмент."
+  [lexer source]
+  (let [errors (atom [])
+        tokens (scan* lexer source
+                      (fn [error]
+                        (swap! errors conj (assoc (select-keys (ex-data error) [:line :column :index])
+                                                  :message (ex-message error)))))
+        ;; токены :ERROR идут в порядке ошибок
+        fragments (map :text (filter #(= :ERROR (:type %)) tokens))]
+    {:tokens tokens
+     :errors (mapv #(assoc %1 :found %2) @errors fragments)}))

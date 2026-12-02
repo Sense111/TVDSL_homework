@@ -1,0 +1,2 @@
+inv(x: int) requires x != 0 returns r: int ensures true { r = 100 / x; }
+caller(y: int) requires y >= 0 returns r: int ensures true { r = inv(y); }

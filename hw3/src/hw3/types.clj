@@ -36,9 +36,10 @@
     (swap! (:env ctx) assoc name entry)))
 
 (def ^:private visible-kinds
-  {:requires #{:param}
-   :ensures #{:param :return}
-   :body #{:param :return :local}})
+  {:requires #{:param :quantified}
+   :ensures #{:param :return :quantified}
+   :body #{:param :return :local :quantified}
+   :formula #{:param :quantified}})
 
 (defn- lookup [ctx scope name position]
   (if-let [entry (get @(:env ctx) name)]
@@ -47,24 +48,33 @@
       (report! ctx position
                (str "'" name "' (" (clojure.core/name (:kind entry)) ") is not visible in "
                     (clojure.core/name scope) "; allowed: "
-                    (str/join ", " (map clojure.core/name (sort (visible-kinds scope)))))
+                    (str/join ", " (map clojure.core/name
+                                        (sort (disj (visible-kinds scope) :quantified)))))
                :not-visible))
     (report! ctx position (str "Unknown name '" name "'") :unknown-name)))
 
 ;; выражения
 
-(declare check-expr)
+(declare check-expr check-bool)
 
 (defn- check-call
   "Проверяет вызов функции. Возвращает пару [узел типы-результатов]."
   [ctx scope expr]
   (let [{:keys [name args position]} expr
         args' (mapv #(check-expr ctx scope %) args)
-        sig (or (get builtins name) (get (:sigs ctx) name))
-        node (assoc expr :args args')]
-    (if-not sig
+        formula (get (:formulas ctx) name)
+        sig (or (get builtins name) (get (:sigs ctx) name) formula)
+        node (cond-> (assoc expr :args args')
+               formula (assoc :formula-ref? true))]
+    (cond
+      (not sig)
       (do (report! ctx position (str "Unknown function '" name "'") :unknown-function)
           [(assoc node :type :error) nil])
+      (and formula (not (:predicate? ctx)))
+      (do (report! ctx position
+                   (str "Formula '" name "' can be used only in predicates") :predicate-only)
+          [(assoc node :type :error) nil])
+      :else
       (do
         (when (not= (count args) (count (:params sig)))
           (report! ctx position
@@ -96,11 +106,46 @@
                     " operands, got " (str/join " and " (map type-name types)))
                :type-mismatch))))
 
+(defn- expect-comparable!
+  "== и != сравнивают два int или два bool."
+  [ctx op position operands]
+  (let [types (map :type operands)]
+    (when (and (not-any? #{:error} types)
+               (not (or (every? #{:int} types) (every? #{:bool} types))))
+      (report! ctx position
+               (str "Operator '" (operator-text op) "' expects int or bool operands of the same type, got "
+                    (str/join " and " (map type-name types)))
+               :type-mismatch))))
+
 (defn- check-index! [ctx index]
   (when-not (contains? #{:int :error} (:type index))
     (report! ctx (:position index)
              (str "Array index must be int, got " (type-name (:type index)))
              :type-mismatch)))
+
+(defn- check-quantifier
+  "Квантор: переменная видна только в его теле и не должна совпадать ни с одной видимой здесь переменной."
+  [ctx scope {:keys [variable body position] :as expr}]
+  (if-not (:predicate? ctx)
+    (do (report! ctx position
+                 (str "Quantifier '" (name (:quantifier expr)) "' can be used only in predicates")
+                 :predicate-only)
+        (assoc expr :type :error))
+    (let [vname (:name variable)
+          old (get @(:env ctx) vname)
+          clash? (and old (contains? (visible-kinds scope) (:kind old)))]
+      (if clash?
+        (report! ctx (:position variable)
+                 (str "Quantified variable '" vname "' is already declared" (at (:position old)))
+                 :duplicate-declaration)
+        ;; только в теле: неявные локальные не входят в область requires/ensures
+        (when (= :body scope)
+          (swap! (:quantified ctx) conj variable)))
+      (swap! (:env ctx) assoc vname {:kind :quantified :type (:type variable)
+                                     :position (:position variable)})
+      (let [body' (check-bool ctx scope "Quantifier body" body)]
+        (swap! (:env ctx) (fn [env] (if old (assoc env vname old) (dissoc env vname))))
+        (assoc expr :body body' :type :bool)))))
 
 (defn check-expr
   "Возвращает выражение, аннотированное полем :type."
@@ -112,6 +157,8 @@
                         :out-of-range))
              (assoc expr :type :int))
     :bool (assoc expr :type :bool)
+
+    :quantifier (check-quantifier ctx scope expr)
 
     :name
     (let [entry (lookup ctx scope (:name expr) (:position expr))]
@@ -138,7 +185,9 @@
                                (assoc (k expr) :type :int)
                                (check-expr ctx scope (k expr)))]))
           operand-type (if (or (= :NOT op) (contains? logical op)) :bool :int)]
-      (expect-operands! ctx op operand-type (:position expr) (vals kids))
+      (if (contains? #{:EQEQ :NE} op)
+        (expect-comparable! ctx op (:position expr) [(:left kids) (:right kids)])
+        (expect-operands! ctx op operand-type (:position expr) (vals kids)))
       (merge expr kids {:type (cond (contains? arithmetic op) :int
                                     (= :unary (:node expr)) operand-type
                                     :else :bool)}))
@@ -172,6 +221,11 @@
                :type-mismatch))
     e))
 
+(defn- check-predicate
+  "Булев предикат аннотации: в отличие от условия, в нём можно использовать кванторы и формулы."
+  [ctx scope what expr]
+  (check-bool (assoc ctx :predicate? true) scope what expr))
+
 ;; операторы
 
 (defn- target-entry
@@ -193,7 +247,7 @@
   [ctx name t position]
   (swap! (:env ctx) assoc-in [name :assigned?] true)
   (cond
-    (contains? #{:int :int-array} t)
+    (contains? #{:int :int-array :bool} t)
     (do (swap! (:env ctx) assoc-in [name :type] t) true)
     (= :error t) false
     :else (do (report! ctx position
@@ -280,12 +334,14 @@
 
     :while
     (let [condition (check-bool ctx :body "Condition" (:condition stmt))
-          invariant (when (:invariant stmt) (check-bool ctx :body "Invariant" (:invariant stmt)))]
+          invariant (when (:invariant stmt)
+                      (check-predicate ctx :body "Invariant" (:invariant stmt)))]
       (cond-> (assoc stmt :condition condition :body (check-stmt ctx (:body stmt)))
         invariant (assoc :invariant invariant)))
 
     (:assert :assume)
-    (assoc stmt :predicate (check-bool ctx :body (str (name (:node stmt)) " condition") (:predicate stmt)))))
+    (assoc stmt :predicate
+           (check-predicate ctx :body (str (name (:node stmt)) " condition") (:predicate stmt)))))
 
 ;; функции
 
@@ -309,13 +365,34 @@
        :else (assoc sigs (:name f) (assoc (signature f) :function f))))
    {} functions))
 
+(defn- collect-formulas!
+  [ctx sigs formulas]
+  (reduce
+   (fn [known f]
+     (if (or (contains? builtins (:name f)) (contains? sigs (:name f)) (contains? known (:name f)))
+       (do (report! ctx (:position f) (str "Duplicate declaration of '" (:name f) "'")
+                    :duplicate-declaration)
+           known)
+       (assoc known (:name f) {:params (mapv :type (:params f)) :returns [:bool]})))
+   {} formulas))
+
+(defn- check-formula [ctx f]
+  (reset! (:env ctx) {})
+  (reset! (:quantified ctx) [])
+  (doseq [v (:params f)]
+    (declare! ctx (:name v) {:kind :param :type (:type v) :position (:position v)}))
+  (assoc f :body (check-predicate ctx :formula "Formula body" (:body f))))
+
 (defn- check-function [ctx f]
   (reset! (:env ctx) {})
+  (reset! (:quantified ctx) [])
   (doseq [[kind vars] [[:param (:params f)] [:return (:returns f)] [:local (:locals f)]]
           v vars]
     (declare! ctx (:name v) {:kind kind :type (:type v) :position (:position v)}))
-  (let [requires (when (:requires f) (check-bool ctx :requires "requires condition" (:requires f)))
-        ensures (when (:ensures f) (check-bool ctx :ensures "ensures condition" (:ensures f)))
+  (let [requires (when (:requires f)
+                   (check-predicate ctx :requires "requires condition" (:requires f)))
+        ensures (when (:ensures f)
+                  (check-predicate ctx :ensures "ensures condition" (:ensures f)))
         body (check-stmt ctx (:body f))
         locals (mapv (fn [v]
                        (let [entry (get @(:env ctx) (:name v))
@@ -334,7 +411,13 @@
                       (mapv (fn [[n e]]
                               {:name n :position (:position e)
                                :type (or (:type e) :error) :inferred? true})))
-        locals (into locals implicit)]
+        locals (into locals implicit)
+        ;; неявная локальная объявляется позже квантора, поэтому совпадение имён видно только здесь
+        _ (doseq [v @(:quantified ctx)
+                  :when (some #(= (:name v) (:name %)) implicit)]
+            (report! ctx (:position v)
+                     (str "Quantified variable '" (:name v) "' clashes with a local variable")
+                     :duplicate-declaration))]
     (cond-> (assoc f :body body :signature (signature f))
       requires (assoc :requires requires)
       ensures (assoc :ensures ensures)
@@ -343,11 +426,14 @@
 (defn check
   "Проверяет типы в AST модуля, полученном из hw2.parser/parse."
   [module]
-  (let [ctx {:errors (atom []) :env (atom {})}
+  (let [ctx {:errors (atom []) :env (atom {}) :quantified (atom [])}
         sigs (collect-signatures! ctx (:functions module))
-        ctx (assoc ctx :sigs sigs)
+        formulas (collect-formulas! ctx sigs (:formulas module))
+        ctx (assoc ctx :sigs sigs :formulas formulas)
+        checked (mapv #(check-formula ctx %) (:formulas module))
         functions (mapv #(check-function ctx %) (:functions module))]
-    {:ast (assoc module :functions functions)
+    {:ast (cond-> (assoc module :functions functions)
+            (seq checked) (assoc :formulas checked))
      :errors (vec (sort-by (juxt :line :column) @(:errors ctx)))}))
 
 (defn check-source

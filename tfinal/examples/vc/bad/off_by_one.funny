@@ -1,0 +1,8 @@
+sum(a: int[]) returns s: int ensures true uses i: int {
+    s = 0;
+    i = 0;
+    while (i <= length(a)) invariant 0 <= i {
+        s = s + a[i];
+        i = i + 1;
+    }
+}
